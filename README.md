@@ -100,6 +100,32 @@ Set to `false` to disable loading RC config.
 
 Load RC config from the workspace directory and the user's home directory. Only enabled when `rcFile` is provided. Set to `false` to disable this functionality.
 
+### `[NAME]_APPNAME` environment variable
+
+You can use the `{NAME}_APPNAME` environment variable to override the app name used for RC files. This is useful for managing multiple instances of the same tool with different configurations.
+
+The environment variable name is formed by uppercasing the `name` option and appending `_APPNAME`. For example, if `name="myapp"`, the env var would be `MYAPP_APPNAME`.
+
+**Example:** Using `NVIM_APPNAME` to try a new Neovim config without affecting the existing one:
+
+```bash
+# Create a test config in ~/.config/nvim-test/
+NVIM_APPNAME=nvim-test nvim
+```
+
+```ts
+import { loadConfig } from "c12";
+
+// With name="nvim" and NVIM_APPNAME=nvim-test set,
+// this will load from ~/.config/.nvim-testrc instead of ~/.config/.nvimrc
+const config = await loadConfig({
+  name: "nvim",
+  globalRc: true,
+});
+```
+
+Note: This feature only affects RC file names. It does not affect the main `configFile` name.
+
 ### `dotenv`
 
 Loads `.env` file when `true` or an options object is passed. It is disabled by default.

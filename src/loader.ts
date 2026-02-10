@@ -59,7 +59,13 @@ export async function loadConfig<
   options.envName = options.envName ?? process.env.NODE_ENV;
   options.configFile =
     options.configFile ?? (options.name === "config" ? "config" : `${options.name}.config`);
-  options.rcFile = options.rcFile ?? `.${options.name}rc`;
+
+  // Support [NAME]_APPNAME environment variable for using a different app name
+  // for user-level configs (e.g., NVIM_APPNAME for neovim)
+  const appNameEnvVar = `${options.name.toUpperCase()}_APPNAME`;
+  const appNameOverride = process.env[appNameEnvVar];
+
+  options.rcFile = options.rcFile ?? `.${appNameOverride || options.name}rc`;
   if (options.extend !== false) {
     options.extend = {
       extendKey: "extends",
