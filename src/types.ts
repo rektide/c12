@@ -4,6 +4,8 @@ import type { ConfigProvider } from "./providers.ts";
 
 export interface ConfigLayerMeta {
   name?: string;
+  /** Files loaded from a configDir provider */
+  configDirFiles?: string[];
   [key: string]: any;
 }
 

@@ -334,7 +334,7 @@ export function createConfigDirProvider<
           cwd: options.cwd,
           meta: {
             configDirFiles: layers.map((l) => l.configFile),
-          } as unknown as MT,
+          },
         },
       };
     },
