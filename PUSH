@@ -1,0 +1,17 @@
++pushIt:1> jj bookmark set provider -r @- --allow-backwards
+Nothing changed.
++pushIt:3> git remote
++pushIt:3> grep '--color=auto' -q tngl
+fatal: not a git repository (or any of the parent directories): .git
++pushIt:4> git remote
++pushIt:4> grep '--color=auto' -q rektide
+fatal: not a git repository (or any of the parent directories): .git
++pushIt:5> git remote
++pushIt:5> grep '--color=auto' -q github
+fatal: not a git repository (or any of the parent directories): .git
++pushIt:7> git remote
++pushIt:7> grep '--color=auto' -q 'rektide\|github'
+fatal: not a git repository (or any of the parent directories): .git
++pushIt:8> jj git push -b provider
+Error: Refusing to create new remote bookmark provider@origin
+Hint: Run `jj bookmark track provider --remote=origin` and try again.

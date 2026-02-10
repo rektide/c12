@@ -4,6 +4,8 @@ import type { ConfigProvider } from "./providers.ts";
 
 export interface ConfigLayerMeta {
   name?: string;
+  /** Files loaded from a configDir provider */
+  configDirFiles?: string[];
   [key: string]: any;
 }
 
@@ -97,6 +99,35 @@ export type ResolvableConfig<T extends UserInputConfig = UserInputConfig> =
   | MaybePromise<T | null | undefined>
   | ((ctx: ResolvableConfigContext<T>) => MaybePromise<T | null | undefined>);
 
+/**
+ * Options for drop-in configuration directories
+ */
+export interface ConfigDirOptions {
+  /**
+   * Path to the configuration directory (relative to cwd)
+   */
+  dir: string;
+
+  /**
+   * Priority for the configDir provider.
+   * Default is 250 (after main config, before RC files).
+   * Lower numbers = higher priority.
+   */
+  priority?: number;
+
+  /**
+   * File pattern to match. Defaults to all supported extensions.
+   * Use to filter specific file types: ['.ts', '.json']
+   */
+  extensions?: string[];
+
+  /**
+   * Sort order for files. Defaults to 'asc' (alphabetical).
+   * Use 'desc' for reverse order (later files win).
+   */
+  sort?: "asc" | "desc";
+}
+
 export interface LoadConfigOptions<
   T extends UserInputConfig = UserInputConfig,
   MT extends ConfigLayerMeta = ConfigLayerMeta,
@@ -147,6 +178,34 @@ export interface LoadConfigOptions<
       };
 
   configFileRequired?: boolean;
+
+  /**
+   * Drop-in configuration directory.
+   *
+   * When specified, loads config files from a directory (like systemd's `*.conf.d/` pattern).
+   * Files are sorted alphabetically, so use numeric prefixes for ordering:
+   * `00-base.ts`, `10-database.ts`, `20-overrides.ts`
+   *
+   * @example
+   * ```ts
+   * loadConfig({
+   *   name: 'myapp',
+   *   configDir: 'myapp.config.d/'
+   * })
+   * ```
+   *
+   * @example
+   * ```ts
+   * loadConfig({
+   *   name: 'myapp',
+   *   configDir: {
+   *     dir: 'conf.d/',
+   *     priority: 150 // Between overrides and main
+   *   }
+   * })
+   * ```
+   */
+  configDir?: string | ConfigDirOptions;
 
   /**
    * Custom configuration providers.

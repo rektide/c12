@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { readdir } from "node:fs/promises";
+import { resolve, join } from "pathe";
 import * as rc9 from "rc9";
 import { findWorkspaceDir, readPackageJSON } from "pkg-types";
 
@@ -7,7 +10,9 @@ import type {
   LoadConfigOptions,
   ConfigLayer,
   ResolvableConfig,
+  ConfigDirOptions,
 } from "./types.ts";
+import { SUPPORTED_EXTENSIONS } from "./loader.ts";
 
 /**
  * Context passed to config providers during loading
@@ -224,6 +229,114 @@ export function createDefaultConfigProvider<
       const config = await resolveResolvableConfig(ctx.options.defaultConfig, ctx);
       if (!config) return null;
       return { config };
+    },
+  };
+}
+
+/**
+ * Default priority for configDir provider (after main, before rc)
+ */
+export const CONFIG_DIR_DEFAULT_PRIORITY = 250;
+
+/**
+ * Provider for drop-in configuration directories.
+ *
+ * Loads all config files from a directory, sorted alphabetically.
+ * Use numeric prefixes for ordering: 00-base.ts, 10-database.ts, 20-overrides.ts
+ *
+ * Files are merged in sort order, with later files taking precedence over earlier ones.
+ *
+ * @param dirOrOptions - Directory path (string) or options object
+ *
+ * @example
+ * ```ts
+ * // Simple usage
+ * createConfigDirProvider('myapp.config.d/')
+ *
+ * // With options
+ * createConfigDirProvider({
+ *   dir: 'conf.d/',
+ *   priority: 150,
+ *   extensions: ['.ts', '.json'],
+ *   sort: 'asc'
+ * })
+ * ```
+ */
+export function createConfigDirProvider<
+  T extends UserInputConfig = UserInputConfig,
+  MT extends ConfigLayerMeta = ConfigLayerMeta,
+>(dirOrOptions: string | ConfigDirOptions): ConfigProvider<T, MT> {
+  const opts: ConfigDirOptions =
+    typeof dirOrOptions === "string" ? { dir: dirOrOptions } : dirOrOptions;
+
+  const priority = opts.priority ?? CONFIG_DIR_DEFAULT_PRIORITY;
+  const extensions = opts.extensions ?? SUPPORTED_EXTENSIONS;
+  const sortOrder = opts.sort ?? "asc";
+
+  return {
+    name: "configDir",
+    priority,
+    async load(ctx) {
+      const { options, merger } = ctx;
+      const dirPath = resolve(options.cwd!, opts.dir);
+
+      if (!existsSync(dirPath)) {
+        return null;
+      }
+
+      // Read directory entries
+      let entries: string[];
+      try {
+        entries = await readdir(dirPath);
+      } catch {
+        return null;
+      }
+
+      // Filter to supported config files and sort
+      const configFiles = entries
+        .filter((file) => extensions.some((ext) => file.endsWith(ext)))
+        .sort((a, b) => (sortOrder === "asc" ? a.localeCompare(b) : b.localeCompare(a)));
+
+      if (configFiles.length === 0) {
+        return null;
+      }
+
+      // Load each config file
+      const layers: Array<{ config: T; configFile: string }> = [];
+
+      for (const file of configFiles) {
+        const filePath = join(dirPath, file);
+        const result = await ctx.resolveConfig(filePath, options);
+
+        if (result.config && Object.keys(result.config).length > 0) {
+          layers.push({
+            config: result.config,
+            configFile: filePath,
+          });
+        }
+      }
+
+      if (layers.length === 0) {
+        return null;
+      }
+
+      // Merge all configs from the directory
+      // Later files (higher sort order) override earlier ones
+      // So we reverse for the merger (first arg wins in defu)
+      const configs = layers.map((l) => l.config).reverse();
+      const mergedConfig = merger({} as T, ...configs);
+
+      return {
+        config: mergedConfig,
+        layer: {
+          config: mergedConfig,
+          configFile: opts.dir,
+          cwd: options.cwd,
+          meta: {
+            configDirFiles: layers.map((l) => l.configFile),
+          } as MT,
+          },
+      };
     },
   };
 }

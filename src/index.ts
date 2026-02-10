@@ -15,6 +15,8 @@ export {
   createRcProvider,
   createPackageJsonProvider,
   createDefaultConfigProvider,
+  createConfigDirProvider,
+  CONFIG_DIR_DEFAULT_PRIORITY,
 } from "./providers.ts";
 
 export { type ConfigWatcher, type WatchConfigOptions, watchConfig } from "./watch.ts";

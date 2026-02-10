@@ -9,6 +9,7 @@ import { setupDotenv } from "./dotenv.ts";
 import {
   getDefaultProviders,
   sortProviders,
+  createConfigDirProvider,
   type ConfigProvider,
   type ProviderContext,
   type ProviderResult,
@@ -91,7 +92,15 @@ export async function loadConfig<
   }
 
   // Get providers (custom or default)
-  const providers = sortProviders(options.providers ?? getDefaultProviders<T, MT>());
+  let providers = options.providers ?? getDefaultProviders<T, MT>();
+
+  // Add configDir provider if specified and not using custom providers
+  if (options.configDir && !options.providers) {
+    const configDirProvider = createConfigDirProvider<T, MT>(options.configDir);
+    providers = [...providers, configDirProvider];
+  }
+
+  providers = sortProviders(providers);
 
   // Create provider context
   const loadedConfigs = new Map<string, T | null | undefined>();

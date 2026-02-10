@@ -827,3 +827,324 @@ The provider system creates a foundation for additional features:
 ### Summary
 
 The ConfigProvider system transforms c12 from a fixed-pipeline loader into an extensible, customizable configuration platform while maintaining complete backward compatibility. Users who don't need customization see no changes; power users gain full control over the loading pipeline.
+
+---
+
+## Implemented: Drop-in Configuration Directories
+
+Phase 1 of the roadmap has also been implemented. c12-layer now supports systemd-style drop-in configuration directories, allowing config fragments to be placed in a directory and automatically merged.
+
+### The Problem
+
+Managing configuration across environments and deployment scenarios often requires:
+
+- **Base configuration** that rarely changes
+- **Environment-specific overrides** (development, staging, production)
+- **Local developer customizations** that shouldn't be committed
+- **Dynamic configuration** added by deployment systems
+
+With a single config file, these requirements conflict. Drop-in directories solve this by allowing multiple config fragments that are merged in a predictable order.
+
+### Solution: configDir Option
+
+c12-layer introduces a `configDir` option that scans a directory for config files, sorts them alphabetically, and merges them together.
+
+```
+myapp.config.d/
+├── 00-base.ts        # Foundation settings
+├── 10-database.ts    # Database configuration
+├── 20-logging.ts     # Logging settings
+├── 50-local.ts       # Local overrides (gitignored)
+└── 90-overrides.ts   # Final overrides
+```
+
+Files are sorted alphabetically, so numeric prefixes control ordering. Later files override earlier ones (using deep merge semantics).
+
+### Basic Usage
+
+The simplest usage adds `configDir` to your `loadConfig` call:
+
+```typescript
+import { loadConfig } from 'c12';
+
+const { config } = await loadConfig({
+  name: 'myapp',
+  configDir: 'myapp.config.d/'
+});
+```
+
+This loads all supported config files from the directory, merges them in alphabetical order, and integrates the result into the normal config pipeline.
+
+### Configuration Options
+
+For more control, pass a `ConfigDirOptions` object:
+
+```typescript
+import { loadConfig } from 'c12';
+
+const { config } = await loadConfig({
+  name: 'myapp',
+  configDir: {
+    // Required: path to the directory (relative to cwd)
+    dir: 'myapp.config.d/',
+    
+    // Optional: priority in the provider pipeline
+    // Default: 250 (after main config, before RC files)
+    // Lower number = higher priority (wins in merge)
+    priority: 150,
+    
+    // Optional: filter to specific file extensions
+    // Default: all supported extensions (.ts, .js, .json, .yaml, etc.)
+    extensions: ['.ts', '.json'],
+    
+    // Optional: sort order
+    // 'asc' (default): alphabetical, later files override
+    // 'desc': reverse alphabetical, earlier files override
+    sort: 'asc'
+  }
+});
+```
+
+### ConfigDirOptions Interface
+
+```typescript
+interface ConfigDirOptions {
+  /** Path to the configuration directory (relative to cwd) */
+  dir: string;
+
+  /** 
+   * Priority for the configDir provider.
+   * Default is 250 (after main config, before RC files).
+   * Lower numbers = higher priority.
+   */
+  priority?: number;
+
+  /**
+   * File pattern to match. Defaults to all supported extensions.
+   * Use to filter specific file types: ['.ts', '.json']
+   */
+  extensions?: string[];
+
+  /**
+   * Sort order for files. Defaults to 'asc' (alphabetical).
+   * Use 'desc' for reverse order.
+   */
+  sort?: 'asc' | 'desc';
+}
+```
+
+### Priority and Merge Order
+
+By default, `configDir` has priority 250, placing it between the main config file (200) and RC files (300):
+
+```
+Priority Order (lower = wins)
+─────────────────────────────
+100  overrides (options.overrides)
+200  main (myapp.config.ts)
+250  configDir (myapp.config.d/*.ts)  ← default position
+300  rc (.myapprc files)
+400  packageJson (package.json)
+500  defaultConfig (options.defaultConfig)
+```
+
+To make configDir take precedence over the main config:
+
+```typescript
+loadConfig({
+  name: 'myapp',
+  configDir: {
+    dir: 'myapp.config.d/',
+    priority: 150  // Now wins over main config
+  }
+})
+```
+
+### Within-Directory Merge Order
+
+Files within the directory are sorted alphabetically by filename. The sort order determines how they merge:
+
+**With `sort: 'asc'` (default):**
+- Files processed: `00-base.ts` → `10-middle.ts` → `20-override.ts`
+- Later files override earlier ones
+- Recommended pattern: lower numbers for base config, higher for overrides
+
+**With `sort: 'desc'`:**
+- Files processed: `20-override.ts` → `10-middle.ts` → `00-base.ts`
+- Earlier files override later ones
+- Reversed priority
+
+### Example: Multi-Environment Setup
+
+Directory structure:
+```
+myapp.config.d/
+├── 00-defaults.ts     # Always loaded first
+├── 10-database.ts     # Database settings
+├── 20-cache.ts        # Cache settings
+├── 50-development.ts  # Dev overrides (gitignored)
+└── 50-production.ts   # Prod overrides (deployed separately)
+```
+
+`00-defaults.ts`:
+```typescript
+export default {
+  appName: 'MyApp',
+  port: 3000,
+  logLevel: 'info',
+};
+```
+
+`10-database.ts`:
+```typescript
+export default {
+  database: {
+    host: 'localhost',
+    port: 5432,
+    pool: { min: 2, max: 10 }
+  }
+};
+```
+
+`50-development.ts` (local, gitignored):
+```typescript
+export default {
+  logLevel: 'debug',
+  database: {
+    host: 'localhost'
+  }
+};
+```
+
+`50-production.ts` (deployed to prod):
+```typescript
+export default {
+  logLevel: 'warn',
+  database: {
+    host: 'prod-db.internal',
+    pool: { min: 10, max: 50 }
+  }
+};
+```
+
+### Using as a Standalone Provider
+
+For maximum flexibility, use `createConfigDirProvider()` directly in your provider list:
+
+```typescript
+import { loadConfig, getDefaultProviders, createConfigDirProvider } from 'c12';
+
+const { config } = await loadConfig({
+  name: 'myapp',
+  providers: [
+    ...getDefaultProviders(),
+    createConfigDirProvider('myapp.config.d/'),
+    createConfigDirProvider({
+      dir: 'secrets.d/',
+      priority: 50  // Very high priority for secrets
+    })
+  ]
+});
+```
+
+### Multiple Drop-in Directories
+
+You can have multiple config directories with different priorities:
+
+```typescript
+import { loadConfig, getDefaultProviders, createConfigDirProvider } from 'c12';
+
+const { config } = await loadConfig({
+  name: 'myapp',
+  providers: [
+    ...getDefaultProviders(),
+    
+    // Base configurations (low priority)
+    createConfigDirProvider({
+      dir: 'config/base.d/',
+      priority: 450
+    }),
+    
+    // Environment configs (medium priority)
+    createConfigDirProvider({
+      dir: 'config/env.d/',
+      priority: 250
+    }),
+    
+    // Local overrides (high priority)
+    createConfigDirProvider({
+      dir: 'config/local.d/',
+      priority: 120
+    })
+  ]
+});
+```
+
+### Layer Metadata
+
+The configDir provider adds metadata to the layer for introspection:
+
+```typescript
+const { config, layers } = await loadConfig({
+  name: 'myapp',
+  configDir: 'myapp.config.d/'
+});
+
+const configDirLayer = layers.find(l => l.configFile === 'myapp.config.d/');
+console.log(configDirLayer?.meta?.configDirFiles);
+// [
+//   '/path/to/myapp.config.d/00-base.ts',
+//   '/path/to/myapp.config.d/10-database.ts',
+//   '/path/to/myapp.config.d/20-overrides.ts'
+// ]
+```
+
+### Supported File Types
+
+The configDir provider supports all c12 config file types:
+- `.ts`, `.mts`, `.cts` (TypeScript)
+- `.js`, `.mjs`, `.cjs` (JavaScript)
+- `.json`, `.jsonc`, `.json5` (JSON variants)
+- `.yaml`, `.yml` (YAML)
+- `.toml` (TOML)
+
+### Error Handling
+
+- **Non-existent directory**: Silently skipped (returns null, no error)
+- **Empty directory**: Silently skipped
+- **Unreadable files**: Individual files that fail to parse are skipped
+- **Mixed file types**: All supported types can coexist in one directory
+
+### Best Practices
+
+1. **Use numeric prefixes** for predictable ordering: `00-`, `10-`, `20-`, etc.
+
+2. **Keep gaps in numbering** to allow insertions: `00`, `10`, `20` leaves room for `05`, `15`
+
+3. **Gitignore local overrides**: Add `**/config.d/*-local*.ts` to `.gitignore`
+
+4. **Document the schema**: Create a `README.md` in the config directory explaining each file
+
+5. **Separate concerns**: One file per subsystem (database, cache, logging, etc.)
+
+6. **Use priority wisely**: Lower numbers win; reserve 0-99 for emergency overrides
+
+### Files Changed for Drop-in Support
+
+| File | Change |
+|------|--------|
+| [`src/providers.ts`](src/providers.ts) | Added `createConfigDirProvider()` and `CONFIG_DIR_DEFAULT_PRIORITY` |
+| [`src/types.ts`](src/types.ts) | Added `ConfigDirOptions` interface and `configDir` option |
+| [`src/loader.ts`](src/loader.ts) | Auto-add configDir provider when option is set |
+| [`src/index.ts`](src/index.ts) | Export `createConfigDirProvider` and `CONFIG_DIR_DEFAULT_PRIORITY` |
+| [`test/fixture/config.d/`](test/fixture/config.d/) | Test fixtures for drop-in directories |
+| [`test/loader.test.ts`](test/loader.test.ts) | Tests for configDir functionality |
+
+### Impact on Existing Users
+
+The configDir feature is **fully additive and backward compatible**:
+
+- Existing code works without changes
+- The `configDir` option is optional
+- When not specified, behavior is identical to before
+- No new dependencies introduced
