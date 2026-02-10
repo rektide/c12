@@ -7,7 +7,7 @@ import type {
   ConfigProvider,
   UserInputConfig,
 } from "../src/index.ts";
-import { getDefaultProviders, loadConfig } from "../src/index.ts";
+import { createConfigDirProvider, getDefaultProviders, loadConfig } from "../src/index.ts";
 
 const r = (path: string) => normalize(fileURLToPath(new URL(path, import.meta.url)));
 const transformPaths = (object: object) =>
@@ -498,6 +498,105 @@ describe("loader", () => {
 
       expect(config.firstValue).toBe(42);
       expect(config.sawFirst).toBe(true);
+    });
+  });
+
+  describe("configDir (drop-in directories)", () => {
+    it("loads configs from a directory in alphabetical order", async () => {
+      const { config } = await loadConfig({
+        cwd: r("./fixture"),
+        name: "test",
+        configDir: "config.d/",
+      });
+
+      // From 00-base.ts
+      expect(config.port).toBe(3000);
+      // Overridden by 10-database.ts
+      expect(config.database.host).toBe("db.example.com");
+      expect(config.database.name).toBe("myapp");
+      // Preserved from 00-base.ts (deep merge)
+      expect(config.database.port).toBe(5432);
+      // Overridden by 20-overrides.ts
+      expect(config.name).toBe("overridden");
+      expect(config.debug).toBe(true);
+    });
+
+    it("configDir is included in layers", async () => {
+      const { layers } = await loadConfig({
+        cwd: r("./fixture"),
+        name: "test",
+        configDir: "config.d/",
+      });
+
+      const configDirLayer = layers!.find((l) => l.configFile === "config.d/");
+      expect(configDirLayer).toBeDefined();
+      expect(configDirLayer?.meta?.configDirFiles).toHaveLength(3);
+    });
+
+    it("respects configDir priority option", async () => {
+      // With high priority (lower number), configDir wins over main config
+      const { config: highPriorityConfig } = await loadConfig({
+        cwd: r("./fixture"),
+        name: "test",
+        configDir: {
+          dir: "config.d/",
+          priority: 150, // Higher than main (200)
+        },
+      });
+
+      // configDir's "name" should win over test.config.ts
+      expect(highPriorityConfig.name).toBe("overridden");
+    });
+
+    it("works as a standalone provider", async () => {
+      const { config } = await loadConfig({
+        cwd: r("./fixture"),
+        name: "test",
+        providers: [createConfigDirProvider("config.d/")],
+      });
+
+      expect(config.name).toBe("overridden");
+      expect(config.port).toBe(3000);
+      expect(config.database.host).toBe("db.example.com");
+    });
+
+    it("returns null for non-existent directory", async () => {
+      const { config } = await loadConfig({
+        cwd: r("./fixture"),
+        name: "test",
+        configDir: "nonexistent.d/",
+      });
+
+      // Should still work, just without configDir contribution
+      expect(config).toBeDefined();
+    });
+
+    it("supports custom extensions filter", async () => {
+      const { config } = await loadConfig({
+        cwd: r("./fixture"),
+        name: "test",
+        providers: [
+          createConfigDirProvider({
+            dir: "config.d/",
+            extensions: [".json"], // Only JSON files (none in our fixture)
+          }),
+        ],
+      });
+
+      // No JSON files, so empty config
+      expect(Object.keys(config)).toHaveLength(0);
+    });
+
+    it("merges configDir with main config correctly", async () => {
+      const { config } = await loadConfig({
+        cwd: r("./fixture"),
+        name: "test",
+        configDir: "config.d/",
+      });
+
+      // Main config (test.config.ts) values should be present
+      // configDir values should override where specified
+      expect(config.database.host).toBe("db.example.com");
     });
   });
 });
